@@ -38,6 +38,7 @@
 #define MAIN_EVENT_PLAYBACK_DRAINED     (1 << 13)
 #define MAIN_EVENT_STARTUP_HINT_TIMEOUT (1 << 14)
 #define MAIN_EVENT_PROTOCOL_PENDING (1 << 15)
+#define MAIN_EVENT_MUSIC_PLAY (1 << 16)
 
 enum AecMode {
     kAecOff,
@@ -120,6 +121,15 @@ public:
     AecMode GetAecMode() const { return aec_mode_; }
     void PlaySound(const std::string_view& sound);
     AudioService& GetAudioService() { return audio_service_; }
+
+    /**
+     * 播放网络音乐（仅支持 http:// 局域网地址，OGG/Opus 流）。
+     * 会等设备回到空闲状态再开始播放，避免打断正在进行的对话。
+     * 播放期间麦克风停止拾音，但唤醒词仍然有效，喊唤醒词即可停止。
+     */
+    bool PlayMusic(const std::string& url, const std::string& subtitle = "");
+    void StopMusic();
+    bool IsMusicPlaying();
     
     /**
      * Reset protocol resources (thread-safe)
@@ -143,6 +153,10 @@ private:
     AecMode aec_mode_ = kAecOff;
     std::string last_error_message_;
     std::string startup_wake_word_hint_message_;
+    std::string pending_music_url_;
+    std::string pending_music_subtitle_;
+    esp_timer_handle_t music_timer_handle_ = nullptr;
+    int music_wait_ticks_ = 0;
     AudioService audio_service_;
     NotifyPlayer notify_player_;
     uint32_t notification_playback_id_ = 0;
@@ -177,8 +191,10 @@ private:
     void ConfigureWakeWordForListening();
     void ShowStartupWakeWordHint();
     void HideStartupWakeWordHint();
-    void StartNotification(std::string audio_url, std::vector<NotifySubtitle> subtitles);
+    void StartNotification(std::string audio_url, std::vector<NotifySubtitle> subtitles,
+                           bool play_popup = true);
     void StopNotification();
+    void HandleMusicPlayEvent();
     void HandleNotificationFinished(uint32_t playback_id, bool success);
 
     // Activation task (runs in background)
