@@ -326,6 +326,32 @@ void McpServer::AddCommonTools() {
     }
 #endif
 
+    AddTool("self.music.play",
+            "在设备喇叭上播放一首网络音乐。url 必须是服务端给出的 http:// 局域网音频流地址"
+            "（形如 http://192.168.1.10:8651/stream/xxxx，OGG/Opus 格式）。\n"
+            "调用后设备会在空闲时自动开始播放，播放期间麦克风暂停拾音，"
+            "用户喊唤醒词即可立刻停止。\n"
+            "只有返回 started 时，才可以告诉用户已经开始播放。",
+            PropertyList({Property("url", kPropertyTypeString),
+                          Property("title", kPropertyTypeString, std::string(""))}),
+            [](const PropertyList& properties) -> ToolResult {
+                auto url = properties["url"].value<std::string>();
+                auto title = properties["title"].value<std::string>();
+                if (url.rfind("http://", 0) != 0) {
+                    return std::unexpected("url must be an http:// LAN stream address");
+                }
+                if (!Application::GetInstance().PlayMusic(url, title)) {
+                    return std::unexpected("failed to start playback");
+                }
+                return ReturnValue(std::string("started"));
+            });
+
+    AddTool("self.music.stop", "停止正在播放的音乐。用户说停、别放了、关掉音乐时调用。",
+            PropertyList(), [](const PropertyList&) -> ToolResult {
+                Application::GetInstance().StopMusic();
+                return ReturnValue(true);
+            });
+
     if (McpTools::HasTavilyApiKey()) {
         SetTavilyToolEnabled(*this, true);
     }
