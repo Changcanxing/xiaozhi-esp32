@@ -1346,6 +1346,10 @@ void Application::HandleScreenTick() {
             ESP_LOGI(TAG, "Leave idle, restore screen");
             backlight->RestoreBrightness();
             screen_off_ = false;
+        } else if (backlight->brightness() == 0) {
+            // 亮度被直接设成 0（模型用 set_brightness 关的屏），设备重新活动时自动点亮
+            ESP_LOGI(TAG, "Screen is dark, device active, restore brightness");
+            backlight->RestoreBrightness();
         }
     }
 }
