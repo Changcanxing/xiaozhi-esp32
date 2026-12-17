@@ -46,6 +46,28 @@ Application::Application() : notify_player_(audio_service_) {
                                                 .name = "clock_timer",
                                                 .skip_unhandled_events = true};
     esp_timer_create(&clock_timer_args, &clock_timer_handle_);
+
+    esp_timer_create_args_t music_timer_args = {
+        .callback = [](void* arg) {
+            Application* app = (Application*)arg;
+            xEventGroupSetBits(app->event_group_, MAIN_EVENT_MUSIC_PLAY);
+        },
+        .arg = this,
+        .dispatch_method = ESP_TIMER_TASK,
+        .name = "music_timer",
+        .skip_unhandled_events = true};
+    esp_timer_create(&music_timer_args, &music_timer_handle_);
+
+    esp_timer_create_args_t screen_timer_args = {
+        .callback = [](void* arg) {
+            static_cast<Application*>(arg)->HandleScreenTick();
+        },
+        .arg = this,
+        .dispatch_method = ESP_TIMER_TASK,
+        .name = "screen_timer",
+        .skip_unhandled_events = true};
+    esp_timer_create(&screen_timer_args, &screen_timer_handle_);
+    esp_timer_start_periodic(screen_timer_handle_, 1000 * 1000);
 }
 
 Application::~Application() {
@@ -57,6 +79,16 @@ Application::~Application() {
     if (startup_wake_word_hint_timer_ != nullptr) {
         esp_timer_stop(startup_wake_word_hint_timer_);
         esp_timer_delete(startup_wake_word_hint_timer_);
+    }
+    if (music_timer_handle_ != nullptr) {
+        esp_timer_stop(music_timer_handle_);
+        esp_timer_delete(music_timer_handle_);
+        music_timer_handle_ = nullptr;
+    }
+    if (screen_timer_handle_ != nullptr) {
+        esp_timer_stop(screen_timer_handle_);
+        esp_timer_delete(screen_timer_handle_);
+        screen_timer_handle_ = nullptr;
     }
     vEventGroupDelete(event_group_);
 }
@@ -202,7 +234,7 @@ void Application::Run() {
         MAIN_EVENT_NETWORK_CONNECTED | MAIN_EVENT_NETWORK_DISCONNECTED | MAIN_EVENT_TOGGLE_CHAT |
         MAIN_EVENT_START_LISTENING | MAIN_EVENT_STOP_LISTENING | MAIN_EVENT_ACTIVATION_DONE |
         MAIN_EVENT_STATE_CHANGED | MAIN_EVENT_PLAYBACK_DRAINED | MAIN_EVENT_STARTUP_HINT_TIMEOUT |
-        MAIN_EVENT_PROTOCOL_PENDING;
+        MAIN_EVENT_PROTOCOL_PENDING | MAIN_EVENT_MUSIC_PLAY;
 
     while (true) {
         auto bits = xEventGroupWaitBits(event_group_, ALL_EVENTS, pdTRUE, pdFALSE, portMAX_DELAY);
@@ -293,6 +325,10 @@ void Application::Run() {
             for (auto& task : tasks) {
                 task();
             }
+        }
+
+        if (bits & MAIN_EVENT_MUSIC_PLAY) {
+            HandleMusicPlayEvent();
         }
 
         if (bits & MAIN_EVENT_CLOCK_TICK) {
@@ -1216,7 +1252,8 @@ void Application::ConfigureWakeWordForListening() {
 #endif
 }
 
-void Application::StartNotification(std::string audio_url, std::vector<NotifySubtitle> subtitles) {
+void Application::StartNotification(std::string audio_url, std::vector<NotifySubtitle> subtitles,
+                                    bool play_popup) {
     if (GetDeviceState() != kDeviceStateIdle || notify_player_.IsBusy()) {
         ESP_LOGW(TAG, "Ignoring notify message while device is busy");
         return;
@@ -1241,7 +1278,9 @@ void Application::StartNotification(std::string audio_url, std::vector<NotifySub
     if (playback_id == 0) {
         playback_id = ++notification_playback_id_;
     }
-    audio_service_.PlaySound(Lang::Sounds::OGG_POPUP);
+    if (play_popup) {
+        audio_service_.PlaySound(Lang::Sounds::OGG_POPUP);
+    }
 
     bool started = notify_player_.Start(
         std::move(audio_url), std::move(subtitles), playback_id,
@@ -1259,6 +1298,125 @@ void Application::StartNotification(std::string audio_url, std::vector<NotifySub
     if (!started) {
         ESP_LOGE(TAG, "Failed to start notification playback");
         StopNotification();
+    }
+}
+
+static constexpr uint32_t kScreenIdleTimeoutSeconds = 60;
+
+void Application::SleepScreen() {
+    // 不立刻熄屏：先挂起，等回到空闲状态再关，避免打断正在进行的语音回复
+    screen_sleep_pending_ = true;
+    ESP_LOGI(TAG, "Screen sleep requested");
+}
+
+void Application::HandleScreenTick() {
+    auto backlight = Board::GetInstance().GetBacklight();
+    if (backlight == nullptr) {
+        return;
+    }
+
+    auto state = GetDeviceState();
+
+    // 用户主动要求息屏：回到空闲立刻执行，不再等 60 秒
+    if (screen_sleep_pending_) {
+        if (state == kDeviceStateIdle) {
+            screen_sleep_pending_ = false;
+            screen_idle_ticks_ = 0;
+            if (!screen_off_) {
+                ESP_LOGI(TAG, "Sleep screen on request");
+                backlight->SetBrightness(0);
+                screen_off_ = true;
+            }
+        }
+        return;
+    }
+
+    if (state == kDeviceStateIdle) {
+        if (screen_off_) {
+            return;
+        }
+        if (++screen_idle_ticks_ >= kScreenIdleTimeoutSeconds) {
+            ESP_LOGI(TAG, "Idle %u s, turn screen off", (unsigned)kScreenIdleTimeoutSeconds);
+            backlight->SetBrightness(0);
+            screen_off_ = true;
+        }
+    } else {
+        screen_idle_ticks_ = 0;
+        if (screen_off_) {
+            ESP_LOGI(TAG, "Leave idle, restore screen");
+            backlight->RestoreBrightness();
+            screen_off_ = false;
+        }
+    }
+}
+
+bool Application::PlayMusic(const std::string& url, const std::string& subtitle) {
+    if (url.rfind("http://", 0) != 0) {
+        ESP_LOGW(TAG, "PlayMusic: only http:// LAN URLs are supported");
+        return false;
+    }
+    if (GetDeviceState() == kDeviceStateNotifying && notify_player_.IsActive()) {
+        StopNotification();
+    }
+    pending_music_url_ = url;
+    pending_music_subtitle_ = subtitle;
+    music_wait_ticks_ = 0;
+    if (music_timer_handle_ != nullptr) {
+        esp_timer_stop(music_timer_handle_);
+        esp_timer_start_periodic(music_timer_handle_, 200 * 1000);
+    }
+    return true;
+}
+
+void Application::StopMusic() {
+    pending_music_url_.clear();
+    pending_music_subtitle_.clear();
+    music_wait_ticks_ = 0;
+    if (music_timer_handle_ != nullptr) {
+        esp_timer_stop(music_timer_handle_);
+    }
+    if (GetDeviceState() == kDeviceStateNotifying) {
+        StopNotification();
+    }
+}
+
+bool Application::IsMusicPlaying() {
+    return GetDeviceState() == kDeviceStateNotifying && notify_player_.IsActive();
+}
+
+void Application::HandleMusicPlayEvent() {
+    if (pending_music_url_.empty()) {
+        if (music_timer_handle_ != nullptr) {
+            esp_timer_stop(music_timer_handle_);
+        }
+        return;
+    }
+    // 对话进行中不能强插，等设备回到空闲再播，最多等 10 秒
+    if (GetDeviceState() == kDeviceStateIdle && !notify_player_.IsBusy()) {
+        if (music_timer_handle_ != nullptr) {
+            esp_timer_stop(music_timer_handle_);
+        }
+        auto url = pending_music_url_;
+        auto subtitle = pending_music_subtitle_;
+        pending_music_url_.clear();
+        pending_music_subtitle_.clear();
+        music_wait_ticks_ = 0;
+        std::vector<NotifySubtitle> subtitles;
+        if (!subtitle.empty()) {
+            subtitles.push_back(NotifySubtitle{0, subtitle});
+        }
+        ESP_LOGI(TAG, "Start music playback: %s", url.c_str());
+        StartNotification(url, std::move(subtitles), false);
+        return;
+    }
+    if (++music_wait_ticks_ > 50) {
+        ESP_LOGW(TAG, "Music playback timed out waiting for idle state");
+        pending_music_url_.clear();
+        pending_music_subtitle_.clear();
+        music_wait_ticks_ = 0;
+        if (music_timer_handle_ != nullptr) {
+            esp_timer_stop(music_timer_handle_);
+        }
     }
 }
 
