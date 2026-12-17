@@ -130,6 +130,13 @@ public:
     bool PlayMusic(const std::string& url, const std::string& subtitle = "");
     void StopMusic();
     bool IsMusicPlaying();
+
+    /**
+     * 主动息屏：等设备回到空闲状态后关闭屏幕背光。
+     * 用户说「晚安」「你去休息吧」「关屏幕」时由 MCP 工具调用。
+     * 之后任何一次唤醒或对话都会自动恢复亮度。
+     */
+    void SleepScreen();
     
     /**
      * Reset protocol resources (thread-safe)
@@ -157,6 +164,11 @@ private:
     std::string pending_music_subtitle_;
     esp_timer_handle_t music_timer_handle_ = nullptr;
     int music_wait_ticks_ = 0;
+    esp_timer_handle_t screen_timer_handle_ = nullptr;
+    uint32_t screen_idle_ticks_ = 0;
+    bool screen_off_ = false;
+    bool screen_sleep_pending_ = false;
+    void HandleScreenTick();
     AudioService audio_service_;
     NotifyPlayer notify_player_;
     uint32_t notification_playback_id_ = 0;
