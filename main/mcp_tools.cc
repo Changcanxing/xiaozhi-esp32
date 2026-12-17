@@ -270,7 +270,8 @@ void McpServer::AddCommonTools() {
                 [backlight](const PropertyList& properties) -> ReturnValue {
                     uint8_t brightness =
                         static_cast<uint8_t>(properties["brightness"].value<int>());
-                    backlight->SetBrightness(brightness, true);
+                    // 0 不写 NVS，否则永久黑屏，下次开机也点不亮
+                    backlight->SetBrightness(brightness, brightness > 0);
                     return true;
                 });
     }
@@ -292,6 +293,15 @@ void McpServer::AddCommonTools() {
                     return false;
                 });
     }
+
+    AddTool("self.screen.sleep",
+            "关闭屏幕背光（息屏）。用户说「你去休息吧」「晚安」「睡吧」「把屏幕关了」"
+            "「省点电」时调用。调用后屏幕会变黑，但设备仍在正常待机，"
+            "用户喊唤醒词或再说一句话就会自动亮起来。",
+            PropertyList(), [](const PropertyList&) -> ToolResult {
+                Application::GetInstance().SleepScreen();
+                return ReturnValue(true);
+            });
 
     auto camera = board.GetCamera();
     if (camera) {
