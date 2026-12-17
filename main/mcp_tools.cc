@@ -265,11 +265,18 @@ void McpServer::AddCommonTools() {
 
     auto backlight = board.GetBacklight();
     if (backlight) {
-        AddTool("self.screen.set_brightness", "Set the brightness of the screen.",
+        AddTool("self.screen.set_brightness",
+                "Set the screen brightness from 0 to 100. "
+                "Setting it to 0 turns the screen off; "
+                "the screen lights up again automatically on the next wake word.",
                 PropertyList({Property("brightness", kPropertyTypeInteger, 0, 100)}),
                 [backlight](const PropertyList& properties) -> ReturnValue {
                     uint8_t brightness =
                         static_cast<uint8_t>(properties["brightness"].value<int>());
+                    if (brightness == 0) {
+                        // 亮度归零视为息屏：同步状态，设备重新活动时才能正确点亮
+                        Application::GetInstance().SleepScreen();
+                    }
                     // 0 不写 NVS，否则永久黑屏，下次开机也点不亮
                     backlight->SetBrightness(brightness, brightness > 0);
                     return true;
