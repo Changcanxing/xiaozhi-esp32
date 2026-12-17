@@ -57,6 +57,17 @@ Application::Application() : notify_player_(audio_service_) {
         .name = "music_timer",
         .skip_unhandled_events = true};
     esp_timer_create(&music_timer_args, &music_timer_handle_);
+
+    esp_timer_create_args_t screen_timer_args = {
+        .callback = [](void* arg) {
+            static_cast<Application*>(arg)->HandleScreenTick();
+        },
+        .arg = this,
+        .dispatch_method = ESP_TIMER_TASK,
+        .name = "screen_timer",
+        .skip_unhandled_events = true};
+    esp_timer_create(&screen_timer_args, &screen_timer_handle_);
+    esp_timer_start_periodic(screen_timer_handle_, 1000 * 1000);
 }
 
 Application::~Application() {
@@ -73,6 +84,11 @@ Application::~Application() {
         esp_timer_stop(music_timer_handle_);
         esp_timer_delete(music_timer_handle_);
         music_timer_handle_ = nullptr;
+    }
+    if (screen_timer_handle_ != nullptr) {
+        esp_timer_stop(screen_timer_handle_);
+        esp_timer_delete(screen_timer_handle_);
+        screen_timer_handle_ = nullptr;
     }
     vEventGroupDelete(event_group_);
 }
@@ -1282,6 +1298,55 @@ void Application::StartNotification(std::string audio_url, std::vector<NotifySub
     if (!started) {
         ESP_LOGE(TAG, "Failed to start notification playback");
         StopNotification();
+    }
+}
+
+static constexpr uint32_t kScreenIdleTimeoutSeconds = 60;
+
+void Application::SleepScreen() {
+    // 不立刻熄屏：先挂起，等回到空闲状态再关，避免打断正在进行的语音回复
+    screen_sleep_pending_ = true;
+    ESP_LOGI(TAG, "Screen sleep requested");
+}
+
+void Application::HandleScreenTick() {
+    auto backlight = Board::GetInstance().GetBacklight();
+    if (backlight == nullptr) {
+        return;
+    }
+
+    auto state = GetDeviceState();
+
+    // 用户主动要求息屏：回到空闲立刻执行，不再等 60 秒
+    if (screen_sleep_pending_) {
+        if (state == kDeviceStateIdle) {
+            screen_sleep_pending_ = false;
+            screen_idle_ticks_ = 0;
+            if (!screen_off_) {
+                ESP_LOGI(TAG, "Sleep screen on request");
+                backlight->SetBrightness(0);
+                screen_off_ = true;
+            }
+        }
+        return;
+    }
+
+    if (state == kDeviceStateIdle) {
+        if (screen_off_) {
+            return;
+        }
+        if (++screen_idle_ticks_ >= kScreenIdleTimeoutSeconds) {
+            ESP_LOGI(TAG, "Idle %u s, turn screen off", (unsigned)kScreenIdleTimeoutSeconds);
+            backlight->SetBrightness(0);
+            screen_off_ = true;
+        }
+    } else {
+        screen_idle_ticks_ = 0;
+        if (screen_off_) {
+            ESP_LOGI(TAG, "Leave idle, restore screen");
+            backlight->RestoreBrightness();
+            screen_off_ = false;
+        }
     }
 }
 
