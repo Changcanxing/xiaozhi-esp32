@@ -1319,7 +1319,7 @@ void Application::HandleScreenTick() {
 
     // 用户主动要求息屏：回到空闲立刻执行，不再等 60 秒
     if (screen_sleep_pending_) {
-        if (state == kDeviceStateIdle) {
+        if (state != kDeviceStateSpeaking) {
             screen_sleep_pending_ = false;
             screen_idle_ticks_ = 0;
             if (!screen_off_) {
@@ -1395,8 +1395,15 @@ void Application::HandleMusicPlayEvent() {
         }
         return;
     }
-    // 对话进行中不能强插，等设备回到空闲再播，最多等 10 秒
-    if (GetDeviceState() == kDeviceStateIdle && !notify_player_.IsBusy()) {
+    // 连续对话模式下说完话会停在 listening，而状态机不允许 listening 直接转 notifying，
+    // 所以先退回空闲，下一次 tick 再开始播放
+    auto state = GetDeviceState();
+    if (state == kDeviceStateListening) {
+        SetDeviceState(kDeviceStateIdle);
+        return;
+    }
+    // 回到空闲就接上播放，最多等 30 秒
+    if (state == kDeviceStateIdle && !notify_player_.IsBusy()) {
         if (music_timer_handle_ != nullptr) {
             esp_timer_stop(music_timer_handle_);
         }
@@ -1413,7 +1420,7 @@ void Application::HandleMusicPlayEvent() {
         StartNotification(url, std::move(subtitles), false);
         return;
     }
-    if (++music_wait_ticks_ > 50) {
+    if (++music_wait_ticks_ > 150) {
         ESP_LOGW(TAG, "Music playback timed out waiting for idle state");
         pending_music_url_.clear();
         pending_music_subtitle_.clear();
