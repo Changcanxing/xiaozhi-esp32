@@ -714,13 +714,23 @@ void Application::InitializeProtocol() {
             } else if (strcmp(state->valuestring, "sentence_start") == 0) {
                 auto text = cJSON_GetObjectItem(root, "text");
                 if (cJSON_IsString(text)) {
+                    std::string message = text->valuestring;
+                    // Server-side tool/action hints arrive as text starting with '%'
+                    // (e.g. "% search_knowledge..."). Show a kid-friendly Chinese
+                    // hint instead of the raw English action name.
+                    size_t first = message.find_first_not_of(" \t\r\n");
+                    bool is_action_hint =
+                        (first != std::string::npos && message[first] == '%');
+                    if (is_action_hint) {
+                        message = "思考中...";
+                    }
                     std::vector<TextGlyph> glyphs;
                     uint8_t bpp = 0;
-                    if (!TextGlyphPayload::Parse(root, glyphs, bpp)) {
+                    if (!is_action_hint && !TextGlyphPayload::Parse(root, glyphs, bpp)) {
                         glyphs.clear();
                     }
-                    ESP_LOGI(TAG, "<< %s", text->valuestring);
-                    Schedule([display, message = std::string(text->valuestring),
+                    ESP_LOGI(TAG, "<< %s", message.c_str());
+                    Schedule([display, message = std::move(message),
                               glyphs = std::move(glyphs), bpp]() {
                         display->AddTextGlyphs(glyphs, bpp);
                         display->SetChatMessage("assistant", message.c_str());
