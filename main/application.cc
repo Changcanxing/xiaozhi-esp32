@@ -704,7 +704,16 @@ void Application::InitializeProtocol() {
             } else if (strcmp(state->valuestring, "stop") == 0) {
                 Schedule([this]() {
                     if (GetDeviceState() == kDeviceStateSpeaking) {
-                        if (listening_mode_ == kListeningModeManualStop) {
+                        if (standby_pending_) {
+                            // 真待机：整句已播完，此刻才关通道；OnAudioChannelClosed
+                            // 回调会自动清空字幕并切 Idle，这里不要重复 SetDeviceState
+                            standby_pending_ = false;
+                            if (protocol_ && protocol_->IsAudioChannelOpened()) {
+                                protocol_->CloseAudioChannel();
+                            } else {
+                                SetDeviceState(kDeviceStateIdle);
+                            }
+                        } else if (listening_mode_ == kListeningModeManualStop) {
                             SetDeviceState(kDeviceStateIdle);
                         } else {
                             SetDeviceState(kDeviceStateListening);
@@ -1016,6 +1025,11 @@ void Application::HandleWakeWordDetectedEvent() {
 }
 
 void Application::BeginWakeWordInvoke(const std::string& wake_word) {
+    // 加固：若上一轮调了息屏工具但没有 TTS stop（模型静默），标志会悬挂；
+    // 下次唤醒时清掉，避免本次正常对话被误判断为真待机而关通道。
+    // 严禁把清标志放到 tts start：工具调用发生在 TTS start 之前，那样会清掉刚置的标志。
+    standby_pending_ = false;
+
     // Must run in the main task with the device in idle state
     audio_service_.EncodeWakeWord();
 
@@ -1317,6 +1331,16 @@ void Application::SleepScreen() {
     // 不立刻熄屏：先挂起，等回到空闲状态再关，避免打断正在进行的语音回复
     screen_sleep_pending_ = true;
     ESP_LOGI(TAG, "Screen sleep requested");
+}
+
+void Application::RequestStandby() {
+    // 真待机：只置标志，不打断当前 TTS；等 tts stop 时统一切 Idle + 关音频通道
+    if (standby_pending_) {
+        return;
+    }
+    standby_pending_ = true;
+    SleepScreen();  // 复用既有挂起熄屏逻辑：播完后回到空闲自动熄屏
+    ESP_LOGI(TAG, "True standby requested");
 }
 
 void Application::HandleScreenTick() {

@@ -274,8 +274,8 @@ void McpServer::AddCommonTools() {
                     uint8_t brightness =
                         static_cast<uint8_t>(properties["brightness"].value<int>());
                     if (brightness == 0) {
-                        // 亮度归零视为息屏：同步状态，设备重新活动时才能正确点亮
-                        Application::GetInstance().SleepScreen();
+                        // 亮度归零视为真待机请求：播完后切 Idle + 关音频通道 + 保持熄屏
+                        Application::GetInstance().RequestStandby();
                     }
                     // 0 不写 NVS，否则永久黑屏，下次开机也点不亮
                     backlight->SetBrightness(brightness, brightness > 0);
@@ -303,10 +303,9 @@ void McpServer::AddCommonTools() {
 
     AddTool("self.screen.sleep",
             "关闭屏幕背光（息屏）。用户说「你去休息吧」「晚安」「睡吧」「把屏幕关了」"
-            "「省点电」时调用。调用后屏幕会变黑，但设备仍在正常待机，"
-            "用户喊唤醒词或再说一句话就会自动亮起来。",
+            "「省点电」时调用。调用后进入真待机：关屏+停止拾音，只能被唤醒词唤醒。",
             PropertyList(), [](const PropertyList&) -> ToolResult {
-                Application::GetInstance().SleepScreen();
+                Application::GetInstance().RequestStandby();
                 return ReturnValue(true);
             });
 

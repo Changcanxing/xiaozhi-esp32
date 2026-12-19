@@ -137,6 +137,12 @@ public:
      * 之后任何一次唤醒或对话都会自动恢复亮度。
      */
     void SleepScreen();
+
+    /**
+     * 真待机：等 TTS 播完后切 Idle 并关闭音频通道（停止拾音），屏幕保持熄灭。
+     * 只有唤醒词能再次唤醒；由 MCP 息屏工具调用。
+     */
+    void RequestStandby();
     
     /**
      * Reset protocol resources (thread-safe)
@@ -168,6 +174,7 @@ private:
     uint32_t screen_idle_ticks_ = 0;
     bool screen_off_ = false;
     bool screen_sleep_pending_ = false;
+    bool standby_pending_ = false;
     void HandleScreenTick();
     AudioService audio_service_;
     NotifyPlayer notify_player_;
