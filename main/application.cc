@@ -1030,6 +1030,12 @@ void Application::BeginWakeWordInvoke(const std::string& wake_word) {
     // 严禁把清标志放到 tts start：工具调用发生在 TTS start 之前，那样会清掉刚置的标志。
     standby_pending_ = false;
 
+    // 从待机被唤醒词叫醒时标记"挥手打招呼"。真正的挥手在 Listening 状态分支里
+    // 消费这个标志（见 SetDeviceState 的 kDeviceStateListening），确保时序上晚于
+    // Connecting/Listening 的 neutral 设置，不会被覆盖。连续对话不进这里，所以
+    // 不会每次都挥手——只有真正从待机唤醒才挥手。
+    play_wakeup_gesture_ = true;
+
     // Must run in the main task with the device in idle state
     audio_service_.EncodeWakeWord();
 
@@ -1114,6 +1120,8 @@ void Application::HandleStateChangedEvent() {
                 display->SetEmotion(
                     "neutral");  // Then set emotion (wechat mode checks child count)
             }
+            // 唤醒失败回到 Idle 时清掉悬挂的挥手标志，避免下次误触发
+            play_wakeup_gesture_ = false;
             audio_service_.EnableVoiceProcessing(false);
             audio_service_.EnableWakeWordDetection(true);
             break;
@@ -1124,7 +1132,14 @@ void Application::HandleStateChangedEvent() {
             break;
         case kDeviceStateListening:
             display->SetStatus(Lang::Strings::LISTENING);
-            display->SetEmotion("neutral");
+            // 从待机唤醒的第一帧挥手打招呼；之后连续对话都回 neutral。
+            // 标志在此消费一次，避免后续 Listening 反复挥手。
+            if (play_wakeup_gesture_) {
+                play_wakeup_gesture_ = false;
+                display->SetEmotion("winking");  // 挥手
+            } else {
+                display->SetEmotion("neutral");
+            }
 
             // Make sure the audio processor is running
             if (play_popup_on_listening_ || !audio_service_.IsAudioProcessorRunning()) {

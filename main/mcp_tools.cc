@@ -309,6 +309,33 @@ void McpServer::AddCommonTools() {
                 return ReturnValue(true);
             });
 
+    // 乐鑫的肢体动作：让它能主动用动作表达情绪，而不是只靠服务端下发的情绪名。
+    // action 取值：wave(挥手打招呼/再见) / nod(点头赞成/答应) / clap(拍手开心/夸奖)。
+    if (display != nullptr) {
+        AddTool("self.emotion.play",
+                "播放一个肢体动作表情，让乐鑫用动作表达自己。action 取值："
+                "wave=挥手（打招呼、说再见、欢迎时）；nod=点头（答应、赞成、认可时）；"
+                "clap=拍手（开心、被夸、庆祝、鼓励时）。"
+                "在合适的对话时机主动调用，让乐鑫像个有生命的小伙伴。动作播完会自己回到普通表情。",
+                PropertyList({Property("action", kPropertyTypeString)}),
+                [display](const PropertyList& properties) -> ReturnValue {
+                    auto action = properties["action"].value<std::string>();
+                    const char* emotion = nullptr;
+                    if (action == "wave") {
+                        emotion = "winking";
+                    } else if (action == "nod") {
+                        emotion = "confident";
+                    } else if (action == "clap") {
+                        emotion = "laughing";
+                    }
+                    if (emotion == nullptr) {
+                        return false;
+                    }
+                    display->SetEmotion(emotion);
+                    return true;
+                });
+    }
+
     auto camera = board.GetCamera();
     if (camera) {
         AddTool("self.camera.take_photo",

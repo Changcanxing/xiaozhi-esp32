@@ -175,6 +175,7 @@ private:
     bool screen_off_ = false;
     bool screen_sleep_pending_ = false;
     bool standby_pending_ = false;
+    bool play_wakeup_gesture_ = false;  // 从待机唤醒时挥手打招呼（在 Listening 分支消费一次）
     void HandleScreenTick();
     AudioService audio_service_;
     NotifyPlayer notify_player_;

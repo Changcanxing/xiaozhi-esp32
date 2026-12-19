@@ -186,13 +186,17 @@ void LvglGif::NextFrame() {
         ESP_LOGD(TAG, "Loop delay completed, continuing GIF");
     }
 
-    // Check if enough time has passed for the next frame
+    // Check if enough time has passed for the next frame.
+    // 帧间隔下限 60ms：delay*10 太小会让 10ms 定时器把节奏切得忽快忽慢，
+    // 且解码耗时原本不计入间隔，导致播放抖动（"卡碟"感）。
+    uint32_t frame_delay = gif_->gce.delay * 10;
+    if (frame_delay < 60) {
+        frame_delay = 60;
+    }
     uint32_t elapsed = lv_tick_elaps(last_call_);
-    if (elapsed < gif_->gce.delay * 10) {
+    if (elapsed < frame_delay) {
         return;
     }
-
-    last_call_ = lv_tick_get();
 
     // Save file position before getting next frame to detect loop
     uint32_t pos_before = gif_->f_rw_p;
@@ -216,6 +220,7 @@ void LvglGif::NextFrame() {
         // Start waiting before rendering this frame
         loop_waiting_ = true;
         loop_wait_start_ = lv_tick_get();
+        last_call_ = lv_tick_get();  // 循环等待后重置基准，避免恢复瞬间跳帧
         ESP_LOGD(TAG, "GIF completed one cycle, waiting %lu ms before next loop", loop_delay_ms_);
         return;
     }
@@ -223,12 +228,16 @@ void LvglGif::NextFrame() {
     // Render current frame
     if (gif_->canvas) {
         gd_render_frame(gif_, gif_->canvas);
-        
+
         // Call frame callback if set
         if (frame_callback_) {
             frame_callback_();
         }
     }
+
+    // 在解码+渲染完成后才刷新时间基准，让这一帧的耗时计入下一帧间隔，
+    // 播放节奏才均匀（原来在解码前刷新，慢帧会被"补帧"，看起来一顿一顿）。
+    last_call_ = lv_tick_get();
 }
 
 void LvglGif::Cleanup() {
