@@ -764,7 +764,13 @@ void Application::InitializeProtocol() {
         } else if (strcmp(type->valuestring, "llm") == 0) {
             auto emotion = cJSON_GetObjectItem(root, "emotion");
             if (cJSON_IsString(emotion)) {
-                Schedule([display, emotion_str = std::string(emotion->valuestring)]() {
+                Schedule([this, display, emotion_str = std::string(emotion->valuestring)]() {
+                    // 动作保护期内忽略服务端 emotion，避免挥手/点头/拍手被 happy 覆盖
+                    uint32_t now = (uint32_t)(esp_timer_get_time() / 1000);
+                    if ((int32_t)(gesture_until_ms_ - now) > 0) {
+                        ESP_LOGI(TAG, "Gesture protected, skip server emotion '%s'", emotion_str.c_str());
+                        return;
+                    }
                     display->SetEmotion(emotion_str.c_str());
                 });
             }
@@ -1136,7 +1142,7 @@ void Application::HandleStateChangedEvent() {
             // 标志在此消费一次，避免后续 Listening 反复挥手。
             if (play_wakeup_gesture_) {
                 play_wakeup_gesture_ = false;
-                display->SetEmotion("winking");  // 挥手
+                PlayGesture("winking");  // 挥手，进保护期
             } else {
                 display->SetEmotion("neutral");
             }
@@ -1356,6 +1362,18 @@ void Application::RequestStandby() {
     standby_pending_ = true;
     SleepScreen();  // 复用既有挂起熄屏逻辑：播完后回到空闲自动熄屏
     ESP_LOGI(TAG, "True standby requested");
+}
+
+void Application::PlayGesture(const char* emotion) {
+    // 播放肢体动作，并进入 3 秒保护期。保护期内服务端下发的 emotion 被忽略，
+    // 否则挥手/点头/拍手会被服务端随口的 happy 立刻盖掉（用户实测问题）。
+    auto display = Board::GetInstance().GetDisplay();
+    if (display == nullptr || emotion == nullptr) {
+        return;
+    }
+    gesture_until_ms_ = (uint32_t)(esp_timer_get_time() / 1000) + 3000;
+    display->SetEmotion(emotion);
+    ESP_LOGI(TAG, "Gesture '%s' played, protected until +3s", emotion);
 }
 
 void Application::HandleScreenTick() {

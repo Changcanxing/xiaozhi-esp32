@@ -143,7 +143,14 @@ public:
      * 只有唤醒词能再次唤醒；由 MCP 息屏工具调用。
      */
     void RequestStandby();
-    
+
+    /**
+     * 播放肢体动作表情，并进入短暂"动作保护期"：
+     * 保护期内忽略服务端下发的 emotion，避免挥手/点头/拍手被 happy 立刻覆盖。
+     * 由 MCP self.emotion.play 工具与唤醒挥手调用。
+     */
+    void PlayGesture(const char* emotion);
+
     /**
      * Reset protocol resources (thread-safe)
      * Can be called from any task to release resources allocated after network connected
@@ -176,6 +183,7 @@ private:
     bool screen_sleep_pending_ = false;
     bool standby_pending_ = false;
     bool play_wakeup_gesture_ = false;  // 从待机唤醒时挥手打招呼（在 Listening 分支消费一次）
+    uint32_t gesture_until_ms_ = 0;     // 动作保护期截止 tick（ms），期间忽略服务端 emotion 覆盖
     void HandleScreenTick();
     AudioService audio_service_;
     NotifyPlayer notify_player_;

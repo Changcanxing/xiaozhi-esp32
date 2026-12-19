@@ -331,7 +331,8 @@ void McpServer::AddCommonTools() {
                     if (emotion == nullptr) {
                         return false;
                     }
-                    display->SetEmotion(emotion);
+                    // 用 PlayGesture 进入保护期，避免被服务端 emotion 立刻覆盖
+                    Application::GetInstance().PlayGesture(emotion);
                     return true;
                 });
     }
