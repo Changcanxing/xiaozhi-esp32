@@ -30,42 +30,56 @@ static constexpr bool kConfiguredVFlip = false;
 #endif
 #endif
 
-Esp32Camera::Esp32Camera(const camera_config_t& config) {
-    esp_err_t err = esp_camera_init(&config);
+Esp32Camera::Esp32Camera(const camera_config_t& config) : config_(config) {
+    // 开机不初始化摄像头：避免常驻 DMA 通道与内部 RAM 挤占音频 UDP 发包，
+    // 导致 EspUdp errno=12(ENOMEM) 和"等待响应超时"。首次拍照时按需启动。
+    ESP_LOGI(TAG, "Camera configured (lazy init, no RAM/DMA occupied)");
+}
+
+bool Esp32Camera::EnsureStarted() {
+    if (streaming_on_) {
+        return true;
+    }
+    esp_err_t err = esp_camera_init(&config_);
     if (err != ESP_OK) {
         ESP_LOGE(TAG, "esp_camera_init failed with error 0x%x", err);
-        return;
+        return false;
     }
-
     sensor_t* s = esp_camera_sensor_get();
     if (s) {
         if (s->id.PID == GC0308_PID) {
-            s->set_hmirror(s, 0);  // Control camera mirror: 1 for mirror, 0 for normal
+            s->set_hmirror(s, 0);
         }
 #if CONFIG_XIAOZHI_CAMERA_MIRROR_CONFIGURED
         s->set_hmirror(s, kConfiguredHMirror ? 1 : 0);
         s->set_vflip(s, kConfiguredVFlip ? 1 : 0);
 #endif
-        ESP_LOGI(TAG, "Camera initialized: format=%d", config.pixel_format);
     }
-
     streaming_on_ = true;
+    ESP_LOGI(TAG, "Camera started on demand");
+    return true;
+}
+
+void Esp32Camera::Release() {
+    if (!streaming_on_) {
+        return;
+    }
+    if (current_fb_) {
+        esp_camera_fb_return(current_fb_);
+        current_fb_ = nullptr;
+    }
+    if (encode_buf_) {
+        heap_caps_free(encode_buf_);
+        encode_buf_ = nullptr;
+        encode_buf_size_ = 0;
+    }
+    esp_camera_deinit();
+    streaming_on_ = false;
+    ESP_LOGI(TAG, "Camera released (RAM/DMA freed)");
 }
 
 Esp32Camera::~Esp32Camera() {
-    if (streaming_on_) {
-        if (current_fb_) {
-            esp_camera_fb_return(current_fb_);
-            current_fb_ = nullptr;
-        }
-        if (encode_buf_) {
-            heap_caps_free(encode_buf_);
-            encode_buf_ = nullptr;
-            encode_buf_size_ = 0;
-        }
-        esp_camera_deinit();
-        streaming_on_ = false;
-    }
+    Release();
 }
 
 void Esp32Camera::SetExplainUrl(const std::string& url, const std::string& token) {
@@ -78,7 +92,7 @@ bool Esp32Camera::Capture() {
         encoder_thread_.join();
     }
 
-    if (!streaming_on_) {
+    if (!EnsureStarted()) {
         return false;
     }
 
@@ -181,6 +195,13 @@ std::expected<std::string, std::string> Esp32Camera::Explain(const std::string& 
 std::expected<std::string, std::string> Esp32Camera::Explain(const std::string& question,
                                                              const std::string& url,
                                                              const std::string& token) {
+    // RAII：无论成功或任何提前返回，拍照完成后立即释放摄像头 DMA/内部 RAM，
+    // 避免常驻挤占音频 UDP 发包内存。
+    struct CameraReleaseGuard {
+        Esp32Camera* self;
+        ~CameraReleaseGuard() { self->Release(); }
+    } guard{this};
+
     if (url.empty()) {
         return std::unexpected("Image explain URL or token is not set");
     }

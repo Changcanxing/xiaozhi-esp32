@@ -21,6 +21,7 @@ struct JpegChunk {
 class Esp32Camera : public Camera {
 private:
     bool streaming_on_ = false;
+    camera_config_t config_{};        // 保存配置以便按需初始化
     bool swap_bytes_enabled_ = true;  // Swap pixel byte order for RGB565, enabled by default
     std::string explain_url_;
     std::string explain_token_;
@@ -30,6 +31,10 @@ private:
     size_t encode_buf_size_ = 0;
 
 public:
+    // 按需初始化：平时不占 DMA/内部 RAM，拍照时才启动，拍完立即释放。
+    bool EnsureStarted();
+    void Release();
+
     Esp32Camera(const camera_config_t& config);
     ~Esp32Camera();
 
