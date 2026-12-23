@@ -283,6 +283,26 @@
 #endif
 
 
+// OV2640 并口摄像头
+// 已避开 Flash/PSRAM 占用的 26-37 和板子已用引脚
+#define CAMERA_PIN_D0       GPIO_NUM_8
+#define CAMERA_PIN_D1       GPIO_NUM_9
+#define CAMERA_PIN_D2       GPIO_NUM_10
+#define CAMERA_PIN_D3       GPIO_NUM_11
+#define CAMERA_PIN_D4       GPIO_NUM_12
+#define CAMERA_PIN_D5       GPIO_NUM_13
+#define CAMERA_PIN_D6       GPIO_NUM_14
+#define CAMERA_PIN_D7       GPIO_NUM_17
+#define CAMERA_PIN_PCLK     GPIO_NUM_38
+#define CAMERA_PIN_VSYNC    GPIO_NUM_39
+#define CAMERA_PIN_HREF     GPIO_NUM_1
+#define CAMERA_PIN_SIOC     GPIO_NUM_19
+#define CAMERA_PIN_SIOD     GPIO_NUM_46
+#define CAMERA_PIN_PWDN     GPIO_NUM_NC
+#define CAMERA_PIN_RESET    GPIO_NUM_NC
+#define CAMERA_PIN_XCLK     GPIO_NUM_2
+#define XCLK_FREQ_HZ        20000000
+
 // A MCP Test: Control a lamp
 #define LAMP_GPIO GPIO_NUM_18
 
