@@ -17,10 +17,6 @@
 
 #define TAG "Esp32Camera"
 
-// 调试用：拍照时把同一张 JPEG 顺手发一份到电脑本地收图服务，方便看画面/调焦。
-// 若手机热点重新分配了电脑 IP，改这里后重新编译即可；失败不影响主流程。
-#define CAMERA_PREVIEW_URL "http://10.193.243.101:38500/"
-
 #if CONFIG_XIAOZHI_CAMERA_MIRROR_CONFIGURED
 #if CONFIG_XIAOZHI_CAMERA_HMIRROR
 static constexpr bool kConfiguredHMirror = true;
@@ -289,28 +285,6 @@ std::expected<std::string, std::string> Esp32Camera::Explain(const std::string& 
     bool uploaded = write_all(head.data(), head.size()) &&
                     write_all(jpeg_data, jpeg_size) &&
                     write_all(tail.data(), tail.size());
-
-    // 顺手把同一张 JPEG 发一份到电脑本地预览服务，方便看画面和调焦。
-    // 这是纯调试旁路：失败只打日志，绝不影响服务端视觉解释的主流程。
-    {
-        auto preview = network->CreateHttp(2);
-        preview->SetHeader("Content-Type", "image/jpeg");
-        preview->SetHeader("Content-Length", std::to_string(jpeg_size));
-        auto opened = preview->Open("POST", CAMERA_PREVIEW_URL);
-        if (opened) {
-            auto written = preview->Write(reinterpret_cast<const char*>(jpeg_data), jpeg_size);
-            if (written && *written > 0) {
-                ESP_LOGI(TAG, "Preview copy sent to PC");
-            } else {
-                ESP_LOGW(TAG, "Preview copy write failed");
-            }
-            preview->Close();
-        } else {
-            ESP_LOGW(TAG, "Preview copy skipped: %s", opened.error().ToString().c_str());
-            preview->Close();
-        }
-    }
-
     free(jpeg_data);
     if (!uploaded) {
         ESP_LOGE(TAG, "Failed to upload photo body");
