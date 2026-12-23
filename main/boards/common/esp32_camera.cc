@@ -298,7 +298,7 @@ std::expected<std::string, std::string> Esp32Camera::Explain(const std::string& 
         preview->SetHeader("Content-Length", std::to_string(jpeg_size));
         auto opened = preview->Open("POST", CAMERA_PREVIEW_URL);
         if (opened) {
-            auto written = preview->Write(jpeg_data, jpeg_size);
+            auto written = preview->Write(reinterpret_cast<const char*>(jpeg_data), jpeg_size);
             if (written && *written > 0) {
                 ESP_LOGI(TAG, "Preview copy sent to PC");
             } else {
