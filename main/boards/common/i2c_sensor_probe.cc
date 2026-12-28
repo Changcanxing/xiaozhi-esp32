@@ -74,6 +74,191 @@ static esp_err_t ReadBh1750(float* lux) {
     return err;
 }
 
+#define VL53_CHECK(expr)                                                   \
+    do {                                                                   \
+        esp_err_t _err = (expr);                                           \
+        if (_err != ESP_OK) {                                              \
+            ESP_LOGW(kTag, "VL53L0X %s failed: %s", __func__,              \
+                     esp_err_to_name(_err));                               \
+            return _err;                                                   \
+        }                                                                  \
+    } while (0)
+
+static esp_err_t WriteRegs(i2c_master_dev_handle_t dev, uint8_t reg, const uint8_t* data, size_t len) {
+    uint8_t buf[16];
+    if (len + 1 > sizeof(buf)) return ESP_ERR_INVALID_SIZE;
+    buf[0] = reg;
+    for (size_t i = 0; i < len; ++i) buf[i + 1] = data[i];
+    return i2c_master_transmit(dev, buf, len + 1, 100);
+}
+
+static esp_err_t WriteReg16(i2c_master_dev_handle_t dev, uint8_t reg, uint16_t value) {
+    uint8_t buf[3] = {reg, static_cast<uint8_t>(value >> 8), static_cast<uint8_t>(value & 0xFF)};
+    return i2c_master_transmit(dev, buf, sizeof(buf), 100);
+}
+
+static esp_err_t Vl53ReadReg(i2c_master_dev_handle_t dev, uint8_t reg, uint8_t* value) {
+    return ReadRegs(dev, reg, value, 1);
+}
+
+static esp_err_t Vl53WaitInterrupt(i2c_master_dev_handle_t dev, int timeout_ms) {
+    for (int i = 0; i < timeout_ms / 10; ++i) {
+        uint8_t status = 0;
+        VL53_CHECK(Vl53ReadReg(dev, 0x13, &status));  // RESULT_INTERRUPT_STATUS
+        if ((status & 0x07) != 0) return ESP_OK;
+        vTaskDelay(pdMS_TO_TICKS(10));
+    }
+    return ESP_ERR_TIMEOUT;
+}
+
+static esp_err_t Vl53PerformRefCalibration(i2c_master_dev_handle_t dev, uint8_t vhv_init_byte) {
+    VL53_CHECK(WriteReg(dev, 0x00, 0x01 | vhv_init_byte));  // SYSRANGE_START
+    VL53_CHECK(Vl53WaitInterrupt(dev, 1000));
+    VL53_CHECK(WriteReg(dev, 0x0B, 0x01));  // SYSTEM_INTERRUPT_CLEAR
+    VL53_CHECK(WriteReg(dev, 0x00, 0x00));
+    return ESP_OK;
+}
+
+// Standard VL53L0X register initialization (Pololu / ST VL53L0X API equivalent).
+static const uint8_t kVl53Tuning[][2] = {
+    {0xFF, 0x01}, {0x00, 0x00}, {0xFF, 0x00}, {0x09, 0x00}, {0x10, 0x00},
+    {0x11, 0x00}, {0x24, 0x01}, {0x25, 0xFF}, {0x75, 0x00}, {0xFF, 0x01},
+    {0x4E, 0x2C}, {0x48, 0x00}, {0x30, 0x20}, {0xFF, 0x00}, {0x30, 0x09},
+    {0x54, 0x00}, {0x31, 0x04}, {0x32, 0x03}, {0x40, 0x83}, {0x46, 0x25},
+    {0x60, 0x00}, {0x27, 0x00}, {0x50, 0x06}, {0x51, 0x00}, {0x52, 0x96},
+    {0x56, 0x08}, {0x57, 0x30}, {0x61, 0x00}, {0x62, 0x00}, {0x64, 0x00},
+    {0x65, 0x00}, {0x66, 0xA0}, {0xFF, 0x01}, {0x22, 0x32}, {0x47, 0x14},
+    {0x49, 0xFF}, {0x4A, 0x00}, {0xFF, 0x00}, {0x7A, 0x0A}, {0x7B, 0x00},
+    {0x78, 0x21}, {0xFF, 0x01}, {0x23, 0x34}, {0x42, 0x00}, {0x44, 0xFF},
+    {0x45, 0x26}, {0x46, 0x05}, {0x40, 0x40}, {0x0E, 0x06}, {0x20, 0x1A},
+    {0x43, 0x40}, {0xFF, 0x00}, {0x34, 0x03}, {0x35, 0x44}, {0xFF, 0x01},
+    {0x31, 0x04}, {0x4B, 0x09}, {0x4C, 0x05}, {0x4D, 0x04}, {0xFF, 0x00},
+    {0x44, 0x00}, {0x45, 0x20}, {0x47, 0x08}, {0x48, 0x28}, {0x67, 0x00},
+    {0x70, 0x04}, {0x71, 0x01}, {0x72, 0xFE}, {0x76, 0x00}, {0x77, 0x00},
+    {0xFF, 0x01}, {0x0D, 0x01}, {0xFF, 0x00}, {0x80, 0x01}, {0x01, 0xF8},
+    {0xFF, 0x01}, {0x8E, 0x01}, {0x00, 0x01}, {0xFF, 0x00}, {0x80, 0x00},
+};
+
+static esp_err_t Vl53Init(i2c_master_dev_handle_t dev, uint8_t* stop_variable) {
+    uint8_t tmp = 0;
+    VL53_CHECK(Vl53ReadReg(dev, 0x89, &tmp));  // VHV_CONFIG_PAD_SCL_SDA__EXTSUP_HV
+    VL53_CHECK(WriteReg(dev, 0x89, tmp | 0x01));
+
+    VL53_CHECK(WriteReg(dev, 0x88, 0x00));
+    VL53_CHECK(WriteReg(dev, 0x80, 0x01));
+    VL53_CHECK(WriteReg(dev, 0xFF, 0x01));
+    VL53_CHECK(WriteReg(dev, 0x00, 0x00));
+    VL53_CHECK(Vl53ReadReg(dev, 0x91, stop_variable));
+    VL53_CHECK(WriteReg(dev, 0x00, 0x01));
+    VL53_CHECK(WriteReg(dev, 0xFF, 0x00));
+    VL53_CHECK(WriteReg(dev, 0x80, 0x00));
+
+    VL53_CHECK(Vl53ReadReg(dev, 0x60, &tmp));  // MSRC_CONFIG_CONTROL
+    VL53_CHECK(WriteReg(dev, 0x60, tmp | 0x12));
+    VL53_CHECK(WriteReg16(dev, 0x64, 0x0020));  // signal rate limit 0.25 MCPS (Q9.7)
+    VL53_CHECK(WriteReg(dev, 0x01, 0xFF));      // SYSTEM_SEQUENCE_CONFIG
+
+    // getSpadInfo()
+    VL53_CHECK(WriteReg(dev, 0x80, 0x01));
+    VL53_CHECK(WriteReg(dev, 0xFF, 0x01));
+    VL53_CHECK(WriteReg(dev, 0x00, 0x00));
+    VL53_CHECK(WriteReg(dev, 0xFF, 0x06));
+    VL53_CHECK(Vl53ReadReg(dev, 0x83, &tmp));
+    VL53_CHECK(WriteReg(dev, 0x83, tmp | 0x04));
+    VL53_CHECK(WriteReg(dev, 0xFF, 0x07));
+    VL53_CHECK(WriteReg(dev, 0x81, 0x01));
+    VL53_CHECK(WriteReg(dev, 0x80, 0x01));
+    VL53_CHECK(WriteReg(dev, 0x94, 0x6B));
+    VL53_CHECK(WriteReg(dev, 0x83, 0x00));
+    bool spad_ready = false;
+    for (int i = 0; i < 100; ++i) {
+        VL53_CHECK(Vl53ReadReg(dev, 0x83, &tmp));
+        if (tmp != 0x00) { spad_ready = true; break; }
+        vTaskDelay(pdMS_TO_TICKS(10));
+    }
+    if (!spad_ready) {
+        ESP_LOGW(kTag, "VL53L0X getSpadInfo timed out");
+        return ESP_ERR_TIMEOUT;
+    }
+    VL53_CHECK(WriteReg(dev, 0x83, 0x01));
+    uint8_t spad_tmp = 0;
+    VL53_CHECK(Vl53ReadReg(dev, 0x92, &spad_tmp));
+    uint8_t spad_count = spad_tmp & 0x7F;
+    bool is_aperture = (spad_tmp >> 7) & 0x01;
+    ESP_LOGI(kTag, "VL53L0X spad_count=%u aperture=%u",
+             static_cast<unsigned>(spad_count), static_cast<unsigned>(is_aperture));
+    VL53_CHECK(WriteReg(dev, 0x81, 0x00));
+    VL53_CHECK(WriteReg(dev, 0xFF, 0x06));
+    VL53_CHECK(Vl53ReadReg(dev, 0x83, &tmp));
+    VL53_CHECK(WriteReg(dev, 0x83, tmp & ~0x04));
+    VL53_CHECK(WriteReg(dev, 0xFF, 0x01));
+    VL53_CHECK(WriteReg(dev, 0x00, 0x01));
+    VL53_CHECK(WriteReg(dev, 0xFF, 0x00));
+    VL53_CHECK(WriteReg(dev, 0x80, 0x00));
+
+    // Set reference SPADs
+    uint8_t ref_spad_map[6] = {0};
+    VL53_CHECK(ReadRegs(dev, 0xB1, ref_spad_map, 6));
+    VL53_CHECK(WriteReg(dev, 0xFF, 0x01));
+    VL53_CHECK(WriteReg(dev, 0x4D, 0x00));
+    VL53_CHECK(WriteReg(dev, 0x4E, 0x2C));
+    VL53_CHECK(WriteReg(dev, 0xFF, 0x00));
+    VL53_CHECK(WriteReg(dev, 0x4F, 0xB4));
+    uint8_t first_spad = is_aperture ? 12 : 0;
+    int spads_enabled = 0;
+    for (int i = 0; i < 48; ++i) {
+        if (i < first_spad || spads_enabled == spad_count) {
+            ref_spad_map[i / 8] &= ~(1 << (i % 8));
+        } else if ((ref_spad_map[i / 8] >> (i % 8)) & 0x01) {
+            spads_enabled++;
+        }
+    }
+    VL53_CHECK(WriteRegs(dev, 0xB1, ref_spad_map, 6));
+
+    for (size_t i = 0; i < sizeof(kVl53Tuning) / sizeof(kVl53Tuning[0]); ++i) {
+        VL53_CHECK(WriteReg(dev, kVl53Tuning[i][0], kVl53Tuning[i][1]));
+    }
+
+    VL53_CHECK(WriteReg(dev, 0x0A, 0x04));  // SYSTEM_INTERRUPT_CONFIG_GPIO
+    VL53_CHECK(Vl53ReadReg(dev, 0x84, &tmp));  // GPIO_HV_MUX_ACTIVE_HIGH
+    VL53_CHECK(WriteReg(dev, 0x84, tmp & ~0x10));
+    VL53_CHECK(WriteReg(dev, 0x0B, 0x01));  // SYSTEM_INTERRUPT_CLEAR
+
+    VL53_CHECK(WriteReg(dev, 0x01, 0xE8));  // disable MSRC and TCC
+    VL53_CHECK(WriteReg(dev, 0x01, 0x01));
+    VL53_CHECK(Vl53PerformRefCalibration(dev, 0x40));  // VHV calibration
+    VL53_CHECK(WriteReg(dev, 0x01, 0x02));
+    VL53_CHECK(Vl53PerformRefCalibration(dev, 0x00));  // Phase calibration
+    VL53_CHECK(WriteReg(dev, 0x01, 0xE8));
+    return ESP_OK;
+}
+
+static esp_err_t Vl53Measure(i2c_master_dev_handle_t dev, uint8_t stop_variable, uint16_t* dist_mm) {
+    // Restore stop_variable and start single-shot ranging.
+    VL53_CHECK(WriteReg(dev, 0x80, 0x01));
+    VL53_CHECK(WriteReg(dev, 0xFF, 0x01));
+    VL53_CHECK(WriteReg(dev, 0x00, 0x00));
+    VL53_CHECK(WriteReg(dev, 0x91, stop_variable));
+    VL53_CHECK(WriteReg(dev, 0x00, 0x01));
+    VL53_CHECK(WriteReg(dev, 0xFF, 0x00));
+    VL53_CHECK(WriteReg(dev, 0x80, 0x00));
+    VL53_CHECK(WriteReg(dev, 0x00, 0x01));  // SYSRANGE_START
+    bool start_clear = false;
+    for (int i = 0; i < 100; ++i) {
+        uint8_t st = 0;
+        VL53_CHECK(Vl53ReadReg(dev, 0x00, &st));
+        if ((st & 0x01) == 0) { start_clear = true; break; }
+        vTaskDelay(pdMS_TO_TICKS(10));
+    }
+    if (!start_clear) return ESP_ERR_TIMEOUT;
+    VL53_CHECK(Vl53WaitInterrupt(dev, 1000));
+    uint8_t data[2] = {0, 0};
+    VL53_CHECK(ReadRegs(dev, 0x1E, data, sizeof(data)));  // RESULT_RANGE_STATUS + 10
+    WriteReg(dev, 0x0B, 0x01);  // SYSTEM_INTERRUPT_CLEAR
+    *dist_mm = (static_cast<uint16_t>(data[0]) << 8) | data[1];
+    return ESP_OK;
+}
+
 static esp_err_t ReadVl53l0x(uint8_t* chip_id, uint16_t* dist_mm) {
     i2c_master_dev_handle_t dev = nullptr;
     esp_err_t err = AddSensorDevice(0x29, &dev);
@@ -82,7 +267,7 @@ static esp_err_t ReadVl53l0x(uint8_t* chip_id, uint16_t* dist_mm) {
     }
 
     uint8_t id = 0;
-    err = ReadRegs(dev, 0xC0, &id, 1);  // IDENTIFICATION_MODEL_ID
+    err = Vl53ReadReg(dev, 0xC0, &id);  // IDENTIFICATION_MODEL_ID
     if (err == ESP_OK) {
         if (id != 0xEE) {
             ESP_LOGW(kTag, "VL53L0X(0x29) unexpected ID 0x%02X (expected 0xEE)", id);
@@ -91,42 +276,14 @@ static esp_err_t ReadVl53l0x(uint8_t* chip_id, uint16_t* dist_mm) {
             *chip_id = id;
         }
     }
-
-    // First single-shot may need VHV calibration, so allow up to 2 s and one retry.
-    bool ready = false;
-    for (int attempt = 0; attempt < 2 && err == ESP_OK && !ready; ++attempt) {
-        err = WriteReg(dev, 0x00, 0x01);  // SYSRANGE_START: single-shot
-        if (err != ESP_OK) break;
-        for (int i = 0; i < 200; ++i) {
-            uint8_t status = 0;
-            err = ReadRegs(dev, 0x13, &status, 1);  // RESULT_INTERRUPT_STATUS
-            if (err != ESP_OK) break;
-            if ((status & 0x07) != 0) {
-                ready = true;
-                break;
-            }
-            vTaskDelay(pdMS_TO_TICKS(10));
-        }
-        if (!ready && err == ESP_OK) {
-            ESP_LOGW(kTag, "VL53L0X(0x29) ranging attempt %d timed out, retrying", attempt + 1);
-            WriteReg(dev, 0x0B, 0x01);  // SYSTEM_INTERRUPT_CLEAR
-        }
-    }
-    if (err == ESP_OK && !ready) {
-        err = ESP_ERR_TIMEOUT;
-    }
     if (err == ESP_OK) {
-        uint8_t data[2] = {0, 0};
-        err = ReadRegs(dev, 0x1E, data, sizeof(data));  // RESULT_RANGE_STATUS + 10
-        if (err == ESP_OK) {
-            *dist_mm = (static_cast<uint16_t>(data[0]) << 8) | data[1];
+        uint8_t stop_variable = 0;
+        err = Vl53Init(dev, &stop_variable);
+        if (err != ESP_OK) {
+            ESP_LOGE(kTag, "VL53L0X(0x29) init failed: %s", esp_err_to_name(err));
+        } else {
+            err = Vl53Measure(dev, stop_variable, dist_mm);
         }
-    }
-
-    // Clear the ranging interrupt (0x01 clears all three status bits).
-    esp_err_t clear_err = WriteReg(dev, 0x0B, 0x01);  // SYSTEM_INTERRUPT_CLEAR
-    if (clear_err != ESP_OK) {
-        ESP_LOGW(kTag, "VL53L0X(0x29) interrupt clear failed: %s", esp_err_to_name(clear_err));
     }
 
     RemoveSensorDevice(dev);
