@@ -5,11 +5,13 @@
 #include <nvs.h>
 
 #include <algorithm>
+#include <cstdio>
 #include <cstring>
 #include <iterator>
 
 #include "application.h"
 #include "board.h"
+#include "boards/common/i2c_sensor_probe.h"
 #include "display.h"
 #include "lvgl_image.h"
 #include "lvgl_theme.h"
@@ -336,6 +338,32 @@ void McpServer::AddCommonTools() {
                     return true;
                 });
     }
+
+    AddTool("self.sensor.read",
+            "读取乐鑫身上的环境传感器，返回当前光照强度(lux)和前方物体距离(毫米/厘米)。"
+            "当用户问「现在亮不亮/光线怎么样/我离你多远/前面有没有人」时调用。",
+            PropertyList(), [](const PropertyList&) -> ToolResult {
+                float lux = 0.0f;
+                uint16_t dist_mm = 0;
+                bool lux_ok = SensorReadLightLux(&lux);
+                bool dist_ok = SensorReadDistanceMm(&dist_mm);
+
+                char lux_buf[32] = "null";
+                char mm_buf[32] = "null";
+                char cm_buf[32] = "null";
+                if (lux_ok) {
+                    snprintf(lux_buf, sizeof(lux_buf), "%.1f", lux);
+                }
+                if (dist_ok) {
+                    snprintf(mm_buf, sizeof(mm_buf), "%u", static_cast<unsigned>(dist_mm));
+                    snprintf(cm_buf, sizeof(cm_buf), "%.1f", dist_mm / 10.0f);
+                }
+                char json[128];
+                snprintf(json, sizeof(json),
+                         "{\"light_lux\":%s,\"distance_mm\":%s,\"distance_cm\":%s}",
+                         lux_buf, mm_buf, cm_buf);
+                return ReturnValue(std::string(json));
+            });
 
     auto camera = board.GetCamera();
     if (camera) {
