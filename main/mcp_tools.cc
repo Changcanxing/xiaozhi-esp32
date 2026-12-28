@@ -348,9 +348,9 @@ void McpServer::AddCommonTools() {
                 bool lux_ok = SensorReadLightLux(&lux);
                 bool dist_ok = SensorReadDistanceMm(&dist_mm);
 
-                char lux_buf[32] = "null";
-                char mm_buf[32] = "null";
-                char cm_buf[32] = "null";
+                char lux_buf[24] = "null";
+                char mm_buf[24] = "null";
+                char cm_buf[24] = "null";
                 if (lux_ok) {
                     snprintf(lux_buf, sizeof(lux_buf), "%.1f", lux);
                 }
@@ -358,7 +358,7 @@ void McpServer::AddCommonTools() {
                     snprintf(mm_buf, sizeof(mm_buf), "%u", static_cast<unsigned>(dist_mm));
                     snprintf(cm_buf, sizeof(cm_buf), "%.1f", dist_mm / 10.0f);
                 }
-                char json[128];
+                char json[192];
                 snprintf(json, sizeof(json),
                          "{\"light_lux\":%s,\"distance_mm\":%s,\"distance_cm\":%s}",
                          lux_buf, mm_buf, cm_buf);
