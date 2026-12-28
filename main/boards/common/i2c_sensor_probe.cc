@@ -179,11 +179,14 @@ static void SensorProbeTask(void* arg) {
         uint8_t id = 0;
         uint16_t dist_mm = 0;
         err = ReadVl53l0x(&id, &dist_mm);
-        if (err != ESP_OK) {
-            ESP_LOGE(kTag, "VL53L0X(0x29) FOUND but read failed: %s", esp_err_to_name(err));
-        } else {
+        if (err == ESP_OK) {
             ESP_LOGI(kTag, "VL53L0X(0x29) FOUND: id=0x%02X dist=%u mm",
                      id, static_cast<unsigned>(dist_mm));
+        } else if (id == 0xEE) {
+            // Wiring and chip identity confirmed; full ST ranging init is a separate driver task.
+            ESP_LOGW(kTag, "VL53L0X(0x29) FOUND: id=0xEE (wiring OK; ranging needs full ST init)");
+        } else {
+            ESP_LOGE(kTag, "VL53L0X(0x29) FOUND but read failed: %s", esp_err_to_name(err));
         }
     }
 
