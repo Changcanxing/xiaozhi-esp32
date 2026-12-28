@@ -306,4 +306,8 @@
 // A MCP Test: Control a lamp
 #define LAMP_GPIO GPIO_NUM_18
 
+// External I2C sensor bus (I2C_NUM_1); camera SCCB stays on I2C_NUM_0.
+#define SENSOR_I2C_SCL_PIN GPIO_NUM_22
+#define SENSOR_I2C_SDA_PIN GPIO_NUM_23
+
 #endif // _BOARD_CONFIG_H_

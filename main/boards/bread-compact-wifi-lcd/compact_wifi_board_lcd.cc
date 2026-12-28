@@ -9,6 +9,7 @@
 #include "lamp_controller.h"
 #include "led/single_led.h"
 #include "esp32_camera.h"
+#include "i2c_sensor_probe.h"
 
 #include <esp_log.h>
 #include <driver/i2c_master.h>
@@ -182,7 +183,7 @@ public:
         if (DISPLAY_BACKLIGHT_PIN != GPIO_NUM_NC) {
             GetBacklight()->RestoreBrightness();
         }
-        
+        StartI2cSensorProbe();
     }
 
     virtual Led* GetLed() override {
