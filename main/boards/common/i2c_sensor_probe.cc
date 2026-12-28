@@ -92,24 +92,28 @@ static esp_err_t ReadVl53l0x(uint8_t* chip_id, uint16_t* dist_mm) {
         }
     }
 
-    if (err == ESP_OK) {
+    // First single-shot may need VHV calibration, so allow up to 2 s and one retry.
+    bool ready = false;
+    for (int attempt = 0; attempt < 2 && err == ESP_OK && !ready; ++attempt) {
         err = WriteReg(dev, 0x00, 0x01);  // SYSRANGE_START: single-shot
-    }
-    if (err == ESP_OK) {
-        // Poll RESULT_INTERRUPT_STATUS bit0 for up to 500 ms.
-        bool ready = false;
-        for (int i = 0; i < 50; ++i) {
+        if (err != ESP_OK) break;
+        for (int i = 0; i < 200; ++i) {
             uint8_t status = 0;
-            err = ReadRegs(dev, 0x13, &status, 1);
-            if (err != ESP_OK || (status & 0x01) != 0) {
-                ready = (err == ESP_OK);
+            err = ReadRegs(dev, 0x13, &status, 1);  // RESULT_INTERRUPT_STATUS
+            if (err != ESP_OK) break;
+            if ((status & 0x07) != 0) {
+                ready = true;
                 break;
             }
             vTaskDelay(pdMS_TO_TICKS(10));
         }
-        if (err == ESP_OK && !ready) {
-            err = ESP_ERR_TIMEOUT;
+        if (!ready && err == ESP_OK) {
+            ESP_LOGW(kTag, "VL53L0X(0x29) ranging attempt %d timed out, retrying", attempt + 1);
+            WriteReg(dev, 0x0B, 0x01);  // SYSTEM_INTERRUPT_CLEAR
         }
+    }
+    if (err == ESP_OK && !ready) {
+        err = ESP_ERR_TIMEOUT;
     }
     if (err == ESP_OK) {
         uint8_t data[2] = {0, 0};
@@ -119,8 +123,8 @@ static esp_err_t ReadVl53l0x(uint8_t* chip_id, uint16_t* dist_mm) {
         }
     }
 
-    // Clear the ranging interrupt even if an earlier step failed (best effort).
-    esp_err_t clear_err = WriteReg(dev, 0x0B, 0x00);  // SYSTEM_INTERRUPT_CLEAR
+    // Clear the ranging interrupt (0x01 clears all three status bits).
+    esp_err_t clear_err = WriteReg(dev, 0x0B, 0x01);  // SYSTEM_INTERRUPT_CLEAR
     if (clear_err != ESP_OK) {
         ESP_LOGW(kTag, "VL53L0X(0x29) interrupt clear failed: %s", esp_err_to_name(clear_err));
     }
