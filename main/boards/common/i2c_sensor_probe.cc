@@ -150,12 +150,12 @@ static void SensorProbeTask(void* arg) {
         vTaskDelete(NULL);
         return;
     }
-    ESP_LOGI(kTag, "Start probe on I2C_NUM_1 (SCL=GPIO22 SDA=GPIO23, 100kHz)");
+    ESP_LOGI(kTag, "Start probe on I2C_NUM_1 (SCL=GPIO3 SDA=GPIO20, 100kHz)");
 
     // BH1750 (GY-30), ADO tied to GND -> 7-bit address 0x23.
     err = i2c_master_probe(s_sensor_bus, 0x23, 100);
     if (err != ESP_OK) {
-        ESP_LOGI(kTag, "BH1750(0x23) NOT FOUND (%s, check SCL=GPIO22 SDA=GPIO23 VCC=3V3 ADO=GND)",
+        ESP_LOGI(kTag, "BH1750(0x23) NOT FOUND (%s, check SCL=GPIO3 SDA=GPIO20 VCC=3V3 ADO=GND)",
                  esp_err_to_name(err));
     } else {
         float lux = 0.0f;
@@ -170,7 +170,7 @@ static void SensorProbeTask(void* arg) {
     // VL53L0X, 7-bit address 0x29.
     err = i2c_master_probe(s_sensor_bus, 0x29, 100);
     if (err != ESP_OK) {
-        ESP_LOGI(kTag, "VL53L0X(0x29) NOT FOUND (check SCL=GPIO22 SDA=GPIO23 VIN=3V3)");
+        ESP_LOGI(kTag, "VL53L0X(0x29) NOT FOUND (check SCL=GPIO3 SDA=GPIO20 VIN=3V3)");
     } else {
         uint8_t id = 0;
         uint16_t dist_mm = 0;

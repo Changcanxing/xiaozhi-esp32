@@ -307,8 +307,9 @@
 #define LAMP_GPIO GPIO_NUM_18
 
 // External I2C sensor bus (I2C_NUM_1); camera SCCB stays on I2C_NUM_0.
-// 传感器探测用 I2C_NUM_1
-#define SENSOR_I2C_SCL_PIN GPIO_NUM_22
-#define SENSOR_I2C_SDA_PIN GPIO_NUM_23
+// 传感器探测用 I2C_NUM_1（ESP32-S3 无 GPIO22/23，仅剩 GPIO3 与 GPIO20 可用）
+// GPIO3 为 strapping 脚，I2C 上拉保证上电为高，不影响启动
+#define SENSOR_I2C_SCL_PIN GPIO_NUM_3
+#define SENSOR_I2C_SDA_PIN GPIO_NUM_20
 
 #endif // _BOARD_CONFIG_H_
