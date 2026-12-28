@@ -1,5 +1,7 @@
 #include "i2c_sensor_probe.h"
 
+#include <driver/gpio.h>
+
 // Pull SCL/SDA definitions from the target board config.
 #include "../bread-compact-wifi-lcd/config.h"
 
