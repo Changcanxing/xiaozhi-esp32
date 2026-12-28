@@ -307,8 +307,8 @@
 #define LAMP_GPIO GPIO_NUM_18
 
 // External I2C sensor bus (I2C_NUM_1); camera SCCB stays on I2C_NUM_0.
-// 传感器探测用 I2C_NUM_1（GPIO_NUM_22/23 在此用裸数字，避免跨翻译单元头文件顺序依赖）
-#define SENSOR_I2C_SCL_PIN 22
-#define SENSOR_I2C_SDA_PIN 23
+// 传感器探测用 I2C_NUM_1
+#define SENSOR_I2C_SCL_PIN GPIO_NUM_22
+#define SENSOR_I2C_SDA_PIN GPIO_NUM_23
 
 #endif // _BOARD_CONFIG_H_
